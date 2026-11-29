@@ -25,6 +25,8 @@ internal object AppTransferQueue {
                     CiArtifactDownload.save(app, ciRun(source), ciArtifact(source), cancelled, { count, _ -> progress(count) }, row.id, started)
                 }
                 Unit
+            }, beforeRemove = { row ->
+                require(!ApkInstallHandoff.get(app).retain(row.source)) { "Transfer belongs to an unfinished APK batch" }
             }, discard = { row ->
                 ResumableTransfer.discard(File(root, if (row.source.kind == "RELEASE") "verified-downloads" else "ci-archives"), row.id)
             })

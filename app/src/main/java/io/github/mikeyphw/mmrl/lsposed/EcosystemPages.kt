@@ -3,6 +3,9 @@ package io.github.mikeyphw.mmrl.lsposed
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
@@ -227,6 +230,65 @@ internal fun DownloadsPage(padding: PaddingValues) {
     var currentAttemptOnly by rememberSaveable { mutableStateOf(true) }
     var queueEntries by remember { mutableStateOf<List<QueueEntry>>(emptyList()) }
     var queueError by remember { mutableStateOf(false) }
+    var apkJournal by remember { mutableStateOf(ApkJournalSnapshot(emptyList(), emptyList())) }
+    var batchSelection by remember { mutableStateOf(emptyList<QueuedSource>()) }
+    var review by remember { mutableStateOf<ApkReview?>(null) }
+    var reviewItem by remember { mutableStateOf("") }
+    var reviewBusy by remember { mutableStateOf(false) }
+    var apkError by remember { mutableStateOf(false) }
+    fun stageReview(item: String = "", action: () -> ApkReview) {
+        if (reviewBusy || review != null) return
+        reviewBusy = true; message = ""
+        coroutine.launch {
+            var prepared: ApkReview? = null
+            try {
+                val result = withContext(Dispatchers.IO) { runCatching { action().also { prepared = it } } }
+                result.onSuccess { reviewItem = item; review = it; prepared = null }
+                    .onFailure { message = "APK review refused; check package, signing identity, SDK and archive integrity" }
+            } finally {
+                prepared?.close()
+                if (item.isNotEmpty() && review == null) runCatching { ApkInstallHandoff.get(context).reviewCancelled(item) }
+                reviewBusy = false
+            }
+        }
+    }
+    val importApk = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) stageReview { ApkInstallHandoff.stage(context.applicationContext,
+            requireNotNull(context.contentResolver.openInputStream(uri)), null) }
+    }
+    fun batchAction(onSuccess: () -> Unit = {}, action: () -> Unit) {
+        if (reviewBusy) return
+        reviewBusy = true
+        coroutine.launch {
+            try { withContext(Dispatchers.IO) { runCatching { action(); ApkBatchActions.snapshot(context.applicationContext) } }
+                .onSuccess { apkJournal = it; onSuccess() }.onFailure { message = "Batch action refused; inspect item and Activity state" }
+            } finally { reviewBusy = false }
+        }
+    }
+    DisposableEffect(review) {
+        val owned = review; val item = reviewItem
+        onDispose {
+            owned?.close()
+            if (owned != null && item.isNotEmpty()) runCatching { ApkInstallHandoff.get(context).reviewCancelled(item) }
+        }
+    }
+    review?.let { current ->
+        ApkReviewDialog(current, reviewBusy, onDismiss = { review = null }, onApprove = { codes ->
+            if (!reviewBusy) {
+                reviewBusy = true
+                val item = reviewItem
+                coroutine.launch {
+                    try {
+                        withContext(Dispatchers.IO) { runCatching {
+                            ApkInstallHandoff.submit(context.applicationContext, current, current.approve(codes), item)
+                        } }.onSuccess { message = "Session submitted. Use the Android confirmation action when it appears." }
+                            .onFailure { message = "Installer handoff refused or uncertain; inspect Activity before any new review" }
+                    } finally { review = null; reviewBusy = false }
+                }
+            }
+        })
+    }
+
     // The application owns transfers; recomposition, tab switching and navigation do not cancel them.
     // This effect reads local snapshots only and stops polling when the screen leaves composition.
     LaunchedEffect(Unit) {
@@ -234,6 +296,8 @@ internal fun DownloadsPage(padding: PaddingValues) {
             withContext(Dispatchers.IO) { runCatching { AppTransferQueue.get(context.applicationContext).snapshot() } }
                 .onSuccess { queueEntries = it; queueError = false }
                 .onFailure { queueError = true }
+            withContext(Dispatchers.IO) { runCatching { ApkBatchActions.snapshot(context.applicationContext) } }
+                .onSuccess { apkJournal = it; apkError = false }.onFailure { apkError = true }
             delay(500)
         }
     }
@@ -302,6 +366,60 @@ internal fun DownloadsPage(padding: PaddingValues) {
             }
         }
         if (message.isNotBlank()) item { Text(message, color = MaterialTheme.colorScheme.error) }
+        if (apkError) item { Text("APK journal unavailable; no installation result assumed", color = MaterialTheme.colorScheme.error) }
+        item {
+            OutlinedButton(onClick = { importApk.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) },
+                enabled = !reviewBusy && review == null && !apkError, modifier = Modifier.testTag("apk_import_review")) { Text("Review APK from device") }
+            Text("Imported APKs have no verified publisher or published digest. CI evidence is never an installation input.", style = MaterialTheme.typography.bodySmall)
+        }
+        if (batchSelection.isNotEmpty()) item {
+            Text("${batchSelection.size} APKs selected · ${batchSelection.sumOf { it.size } / 1024} KiB")
+            OutlinedButton(onClick = {
+                val sources = batchSelection.toList()
+                batchAction(onSuccess = { batchSelection = emptyList() }) {
+                    val batch = ApkBatchActions.plan(context.applicationContext, sources)
+                    // Each transfer can fail independently; planned items remain durable for manual retry.
+                    ApkInstallHandoff.get(context.applicationContext).snapshot().items.filter { it.batch == batch }.forEach { row ->
+                        runCatching { ApkBatchActions.queue(context.applicationContext, row.id) }
+                    }
+                }
+            }, enabled = !reviewBusy && !apkError) { Text("Create batch and queue downloads") }
+            TextButton(onClick = { batchSelection = emptyList() }, enabled = !reviewBusy) { Text("Clear selection") }
+        }
+        if (apkJournal.items.isNotEmpty()) item { Text("APK batches", style = MaterialTheme.typography.titleMedium) }
+        items(apkJournal.items, key = { "apk-batch-${it.id}" }) { row ->
+            ApkBatchRow(row, reviewBusy || apkError || review != null,
+                onQueue = { batchAction { ApkBatchActions.queue(context.applicationContext, row.id) } },
+                onReview = { stageReview(row.id) { ApkBatchActions.review(context.applicationContext, row.id) } },
+                onCancel = { batchAction { ApkBatchActions.cancel(context.applicationContext, row.id) } })
+        }
+        if (apkJournal.receipts.isNotEmpty()) item { Text("Android installation receipts", style = MaterialTheme.typography.titleMedium) }
+        items(apkJournal.receipts, key = { "apk-install-${it.id}" }) { receipt ->
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("${receipt.packageName} · ${receipt.state.name}")
+                Text("Install operation ${receipt.id}", style = MaterialTheme.typography.labelSmall)
+                if (receipt.state == ApkInstallState.CONFIRMATION_REQUIRED && ApkInstallHandoff.pending(receipt.id)) {
+                    OutlinedButton(onClick = {
+                        val action = ApkInstallHandoff.takeConfirmation(receipt.id)
+                        if (action != null) runCatching { context.startActivity(action) }.onFailure {
+                            message = "Android confirmation could not open; installation outcome is uncertain"
+                            batchAction { ApkInstallHandoff.get(context.applicationContext).update(receipt.id, ApkInstallState.UNKNOWN) }
+                        }
+                    }, enabled = !reviewBusy, modifier = Modifier.testTag("apk_android_confirm")) { Text("Open Android installation confirmation") }
+                }
+                if (receipt.unresolved && receipt.sessionId >= 0) {
+                    OutlinedButton(onClick = { batchAction { ApkInstallHandoff.cancelPending(context.applicationContext, receipt.id) } }, enabled = !reviewBusy && review == null) {
+                        Text("Cancel exact pending Android session")
+                    }
+                }
+                if (receipt.state == ApkInstallState.UNKNOWN) {
+                    Text("Check Android installed apps before acknowledging. This does not establish success or retry installation.")
+                    OutlinedButton(onClick = { batchAction { ApkInstallHandoff.reconcile(context.applicationContext, receipt.id) } }, enabled = !reviewBusy) {
+                        Text("Acknowledge unknown outcome (no retry)")
+                    }
+                }
+            }
+        }
         if (queueError) item { Text("Download queue unavailable. No transfer was assumed successful.", color = MaterialTheme.colorScheme.error) }
         item {
             Text("Download queue", style = MaterialTheme.typography.titleMedium)
@@ -391,19 +509,22 @@ internal fun DownloadsPage(padding: PaddingValues) {
                     } else {
                         runCatching {
                             val file = selected.file
-                            val uri = FileProvider.getUriForFile(context,
-                                "${context.packageName}.verified-files", file)
-                            val type = if (file.name.endsWith(".apk", true))
-                                "application/vnd.android.package-archive" else "application/zip"
-                            context.startActivity(Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(uri, type)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                            })
+                            if (file.name.endsWith(".apk", true)) {
+                                stageReview { ApkInstallHandoff.reviewSaved(context.applicationContext, selected) }
+                            } else {
+                                require(file.name.endsWith(".zip", true))
+                                val uri = FileProvider.getUriForFile(context,
+                                    "${context.packageName}.verified-files", file)
+                                context.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(uri, "application/zip")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                })
+                            }
                         }.onFailure { message = "No compatible file viewer installed" }
                     }
                     busy = false
                 }
-            }, enabled = !busy) { Text("Open SHA-256 checked file") }
+            }, enabled = !busy && !reviewBusy && !apkError) { Text(if (saved!!.file.name.endsWith(".apk", true)) "Review SHA-256 checked APK" else "Open SHA-256 checked file") }
         }
         if (tab == 1) item {
             OutlinedButton(onClick = {
@@ -497,6 +618,13 @@ internal fun DownloadsPage(padding: PaddingValues) {
                                         queueAction { it.enqueue(AppTransferQueue.release(asset)) }
                                     }, enabled = !queueError, modifier = Modifier.testTag("verified_download")) {
                                         Text("Queue SHA-256 verified download")
+                                    }
+                                    if (asset.name.endsWith(".apk", true)) {
+                                        val source = AppTransferQueue.release(asset)
+                                        FilterChip(selected = source in batchSelection, onClick = {
+                                            batchSelection = if (source in batchSelection) batchSelection - source
+                                                else (batchSelection + source).take(32)
+                                        }, enabled = !reviewBusy, label = { Text("Select for APK batch") })
                                     }
                                 }
                             }

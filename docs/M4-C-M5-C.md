@@ -1,0 +1,9 @@
+# M4-C + M5-C: APK review and persistent install batches
+
+Downloads offers review of verified release APKs, explicit import of a device APK, and selection of release APKs for a durable batch. Each transfer is independently queued, cancelled, retried or reviewed. CI evidence archives retain their non-installable viewer route. Unknown or interrupted installation outcomes never authorize automatic replay.
+
+The reviewed private file binds SHA-256, byte count, Android manifest identity, current certificate set, version, requested permissions and Xposed metadata. The review requires acknowledgement of publisher uncertainty and applicable findings. Installed signer mismatch and downgrades fail closed; key rotation is not inferred. Android itself remains the final APK signature, installability and compatibility authority. Signer review does not prove publisher trust. Approval expires, is single-use, and is invalidated by changed file bytes or installed identity.
+
+The non-exported installer callback binds the durable operation to the actual PackageInstaller session. User confirmation is separate; no silent installation, root operation, Vector scope or module activation is requested. Activity only displays history and uncertain outcomes; the Downloads page provides explicit reconciliation and cancellation of an exact app-owned pending Android session. Cancellation leaves the outcome uncertain until reconciliation; it never authorizes automatic retry. No private APK source, receipt or acceptance is inferred from exit status alone.
+
+M3-C configurable third-party source parity is still missing. M4/M5 local implementation alone cannot satisfy cross-app acceptance; M6/M7/M8 advancement remains gated on both applications' required evidence and the missing M3-C functionality. Hosted S01/R4D and physical Android/LSPosed acceptance remain separate.

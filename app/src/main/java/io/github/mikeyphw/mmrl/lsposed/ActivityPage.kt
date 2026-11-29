@@ -38,6 +38,8 @@ internal fun ActivityPage(padding: PaddingValues) {
     var loading by remember { mutableStateOf(true) }
     var queue by remember { mutableStateOf<List<QueueEntry>>(emptyList()) }
     var queueUnavailable by remember { mutableStateOf(false) }
+    var apkJournal by remember { mutableStateOf(ApkJournalSnapshot(emptyList(), emptyList())) }
+    var apkUnavailable by remember { mutableStateOf(false) }
     LaunchedEffect(refresh, page) {
         loading = true
         val result = withContext(Dispatchers.IO) {
@@ -55,6 +57,8 @@ internal fun ActivityPage(padding: PaddingValues) {
         withContext(Dispatchers.IO) { runCatching { AppTransferQueue.get(context.applicationContext).snapshot() } }
             .onSuccess { queue = it; queueUnavailable = false }
             .onFailure { queue = emptyList(); queueUnavailable = true }
+        withContext(Dispatchers.IO) { runCatching { ApkBatchActions.snapshot(context.applicationContext) } }
+            .onSuccess { apkJournal = it; apkUnavailable = false }.onFailure { apkUnavailable = true }
         loading = false
     }
     LazyColumn(Modifier.fillMaxSize().padding(padding),
@@ -75,6 +79,17 @@ internal fun ActivityPage(padding: PaddingValues) {
         items(queue, key = { "queue-${it.id}" }) { entry ->
             Text("${entry.source.name} · ${entry.state.name} · attempt ${entry.attempt}/3", style = MaterialTheme.typography.bodySmall)
             if (entry.activityId.isNotEmpty()) Text("Linked attempt: ${entry.activityId}", style = MaterialTheme.typography.labelSmall)
+        }
+        if (apkUnavailable) item { Text("APK operation history unavailable", color = MaterialTheme.colorScheme.error) }
+        if (apkJournal.items.isNotEmpty()) item { Text("APK batch history · read-only", style = MaterialTheme.typography.titleMedium) }
+        items(apkJournal.items, key = { "batch-${it.id}" }) { row ->
+            Text("${row.source.name} · ${row.state.name} · batch ${row.batch.take(8)}")
+            if (row.activityId.isNotEmpty()) Text("Transfer ${row.activityId}", style = MaterialTheme.typography.labelSmall)
+        }
+        if (apkJournal.receipts.isNotEmpty()) item { Text("Android installer history · read-only", style = MaterialTheme.typography.titleMedium) }
+        items(apkJournal.receipts, key = { "install-${it.id}" }) { row ->
+            Text("${row.packageName} · ${row.state.name}")
+            Text("Operation ${row.id} · session ${row.sessionId}", style = MaterialTheme.typography.labelSmall)
         }
         if (loading) item { Text("Reading local receipts…") }
         if (!loading && items.isEmpty() && !error) item { Text("No recorded activity") }
