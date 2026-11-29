@@ -121,6 +121,7 @@ internal class DurableTransferQueue(
     private val discard: (QueueEntry) -> Unit,
     private val policy: TransferRetryPolicy = TransferRetryPolicy(maxAttempts = 3, baseMillis = 1000, capMillis = 60_000),
     private val now: () -> Long = System::currentTimeMillis,
+    private val beforeRemove: (QueueEntry) -> Unit = {},
 ) : AutoCloseable {
     private val pool = ScheduledThreadPoolExecutor(2) { work -> Thread(work, "mmrl-transfer").apply { isDaemon = true } }
     private val running = mutableMapOf<String, AtomicBoolean>()
@@ -178,6 +179,7 @@ internal class DurableTransferQueue(
     @Synchronized fun remove(id: String) {
         val row = rows.singleOrNull { it.id == id } ?: return
         require(!row.active)
+        beforeRemove(row)
         discard(row) // only this queue's private partial files; never published assets
         commit(rows.filterNot { it.id == id })
     }

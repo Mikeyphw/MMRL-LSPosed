@@ -72,8 +72,8 @@ class EmulatorGateContracts(unittest.TestCase):
                 self.assertFalse(ci.junit_passed(rc,stdout,stderr))
 
     def test_activity_classes_have_exact_counts_and_nonroot_scope(self):
-        self.assertEqual(len(ci.NON_ROOT_TESTS), 5)
-        self.assertEqual(sum(n for _, n in ci.NON_ROOT_TESTS), 8)
+        self.assertEqual(len(ci.NON_ROOT_TESTS), 6)
+        self.assertEqual(sum(n for _, n in ci.NON_ROOT_TESTS), 10)
         self.assertEqual(ci.NON_ROOT_TESTS[0], (ci.CLASS, 4))
         for name, count in ci.NON_ROOT_TESTS:
             path=ROOT/'app/src/androidTest/java'/Path(*name.split('.')).with_suffix('.kt')
@@ -159,7 +159,7 @@ class EmulatorGateContracts(unittest.TestCase):
                     else: ci.run_emulator(Path(td))
                 self.assertEqual(calls,[name for name,_ in ci.NON_ROOT_TESTS])
                 report=json.loads((Path(td)/'emulator-report.json').read_text())
-                self.assertEqual(report['expected_test_count'],8)
+                self.assertEqual(report['expected_test_count'],10)
                 self.assertEqual(report['status'],'FAIL_EMULATOR_UI' if fail else 'PASS_NON_ROOT_UI')
 
     def test_source_identity_required_and_no_secret_pr(self):

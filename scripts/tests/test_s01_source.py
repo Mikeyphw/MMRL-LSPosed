@@ -21,12 +21,16 @@ class S01SourceContracts(unittest.TestCase):
         ns = "{http://schemas.android.com/apk/res/android}"
         permissions = [e.get(ns + "name") for e in root.findall("uses-permission")]
         self.assertEqual(permissions, ["android.permission.QUERY_ALL_PACKAGES",
-                                       "android.permission.INTERNET"])
+                                       "android.permission.INTERNET",
+                                       "android.permission.REQUEST_INSTALL_PACKAGES"])
         application = root.find("application")
         self.assertIsNotNone(application)
         self.assertEqual(len(application.findall("activity")), 1)
         self.assertEqual(len(application.findall("service")), 0)
-        self.assertEqual(len(application.findall("receiver")), 0)
+        receivers = application.findall("receiver")
+        self.assertEqual(len(receivers), 1)
+        self.assertEqual(receivers[0].attrib, {ns + "name": ".ApkInstallResultReceiver", ns + "exported": "false"})
+        self.assertEqual(list(receivers[0]), [])
         providers = application.findall("provider")
         self.assertEqual(len(providers), 1)
         self.assertEqual(providers[0].get(ns + "exported"), "false")
@@ -40,9 +44,9 @@ class S01SourceContracts(unittest.TestCase):
         ns = "{http://schemas.android.com/apk/res/android}"
         tools_ns = "{http://schemas.android.com/tools}"
         permissions = root.findall("uses-permission")
-        self.assertEqual(len(permissions), 2)
+        self.assertEqual(len(permissions), 3)
         self.assertEqual([p.get(ns + "name") for p in permissions],
-                         ["android.permission.QUERY_ALL_PACKAGES", "android.permission.INTERNET"])
+                         ["android.permission.QUERY_ALL_PACKAGES", "android.permission.INTERNET", "android.permission.REQUEST_INSTALL_PACKAGES"])
         self.assertEqual(permissions[0].get(tools_ns + "ignore"),
                          "QueryAllPackagesPermission")
         self.assertIn("arbitrary", source)

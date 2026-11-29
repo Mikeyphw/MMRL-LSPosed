@@ -27,6 +27,7 @@ NON_ROOT_TESTS = (
     ("io.github.mikeyphw.mmrl.lsposed.M1CActivityPersistenceInstrumentedTest", 1),
     ("io.github.mikeyphw.mmrl.lsposed.M1CReceiptArchiveInstrumentedTest", 1),
     ("io.github.mikeyphw.mmrl.lsposed.M1CTransferAttemptHistoryInstrumentedTest", 1),
+    ("io.github.mikeyphw.mmrl.lsposed.M4CApkReviewInstrumentedTest", 2),
 )
 REPO = "Mikeyphw/MMRL-LSPosed"
 MAX_APK = 200_000_000
